@@ -40,7 +40,30 @@ Important distinctions:
 - LLM support: OpenAI-compatible `/chat/completions` endpoints
 
 ## Install
+Download
 
+You can get the app in either of these ways.
+
+Option 1: Download ZIP
+
+Open the GitHub repository page.
+
+Click Code.
+
+Click Download ZIP.
+
+Unzip the folder.
+
+Open a terminal in the unzipped project folder.
+
+Option 2: Use Git
+```
+git clone <your-repository-url>
+
+cd <repository-folder-name>
+
+Replace <your-repository-url> with the GitHub repo URL.
+```
 From Git Bash:
 
 ```bash
