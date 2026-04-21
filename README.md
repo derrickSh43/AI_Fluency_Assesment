@@ -161,7 +161,7 @@ The app stores the key locally but does not expose it back into the UI after sav
 
 The app limits answer size to keep model calls practical and reduce cost.
 
-- Each question answer: 420 characters
+- Each question answer: 1,000 characters
 - Model name: 120 characters
 - Base URL: 180 characters
 - API key: 240 characters

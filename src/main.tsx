@@ -1,6 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowRight, BarChart3, CheckCircle2, Download, Gauge, KeyRound, Save, Sparkles } from "lucide-react";
+import { ArrowRight, BarChart3, CheckCircle2, Download, Gauge, KeyRound, RefreshCw, Save, Sparkles } from "lucide-react";
 import { areas, defaultCustomWeights, scaleDescriptions } from "./data/matrix";
 import { limits, trimToLimit } from "./lib/limits";
 import { calculateScores, exportMarkdown, generateManualSummary, getWeights, rankedAreas, scoreToLevel, scoresByCategory } from "./lib/scoring";
@@ -10,33 +10,59 @@ import "./styles.css";
 type Page = "home" | "config" | "assessment" | "results";
 
 const roleProfiles: RoleProfile[] = ["Business User", "Engineer", "AI Platform / Infrastructure", "ML Engineer", "Custom"];
+const progressStorageKey = "ai-fluency-assessment-progress";
 
-const initialState: AssessmentState = {
-  role: "Business User",
-  customWeights: defaultCustomWeights,
-  responses: Object.fromEntries(areas.map((area) => [area.id, { answers: area.questions.map(() => ""), score: 0 }]))
-};
+function makeInitialState(): AssessmentState {
+  return {
+    role: "Business User",
+    customWeights: { ...defaultCustomWeights },
+    responses: Object.fromEntries(areas.map((area) => [area.id, { answers: area.questions.map(() => ""), score: 0 }]))
+  };
+}
 
 function normalizeState(saved: AssessmentState | null): AssessmentState {
+  const initialState = makeInitialState();
   if (!saved) return initialState;
   return {
     ...initialState,
     ...saved,
+    customWeights: { ...initialState.customWeights, ...(saved.customWeights ?? {}) },
     responses: Object.fromEntries(
       areas.map((area) => {
         const existing = saved.responses?.[area.id];
         const legacyAnswers = existing?.answer ? [existing.answer, ...area.questions.slice(1).map(() => "")] : undefined;
+        const answers = existing?.answers ?? legacyAnswers ?? area.questions.map(() => "");
         return [
           area.id,
           {
             ...existing,
             score: existing?.score ?? 0,
-            answers: (existing?.answers ?? legacyAnswers ?? area.questions.map(() => "")).map((answer) => trimToLimit(answer, limits.questionAnswer))
+            answers: area.questions.map((_, index) => trimToLimit(answers[index] ?? "", limits.questionAnswer))
           }
         ];
       })
     )
   };
+}
+
+function stampState(state: AssessmentState): AssessmentState {
+  return { ...state, updatedAt: new Date().toISOString() };
+}
+
+function readLocalProgress() {
+  try {
+    const raw = window.localStorage.getItem(progressStorageKey);
+    return raw ? normalizeState(JSON.parse(raw) as AssessmentState) : null;
+  } catch {
+    return null;
+  }
+}
+
+function isNewer(candidate: AssessmentState | null, current: AssessmentState) {
+  if (!candidate) return false;
+  if (!current.updatedAt) return true;
+  if (!candidate.updatedAt) return false;
+  return Date.parse(candidate.updatedAt) > Date.parse(current.updatedAt);
 }
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
@@ -53,20 +79,53 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
 
 function App() {
   const [page, setPage] = React.useState<Page>("home");
-  const [state, setState] = React.useState<AssessmentState>(initialState);
+  const [state, setState] = React.useState<AssessmentState>(() => readLocalProgress() ?? makeInitialState());
   const [config, setConfig] = React.useState<ModelConfig>({ provider: "manual" });
   const [notice, setNotice] = React.useState("");
+  const [saveStatus, setSaveStatus] = React.useState<"idle" | "dirty" | "saving" | "saved" | "error">("idle");
 
   React.useEffect(() => {
     api<ModelConfig>("/api/config").then(setConfig).catch(() => undefined);
     api<AssessmentState | null>("/api/progress")
-      .then((saved) => setState(normalizeState(saved)))
+      .then((saved) => {
+        const normalized = normalizeState(saved);
+        setState((current) => (isNewer(normalized, current) ? normalized : current));
+      })
       .catch(() => undefined);
   }, []);
 
+  React.useEffect(() => {
+    window.localStorage.setItem(progressStorageKey, JSON.stringify(state));
+    if (!state.updatedAt) return;
+    setSaveStatus("dirty");
+    const timer = window.setTimeout(() => {
+      setSaveStatus("saving");
+      api("/api/progress", { method: "POST", body: JSON.stringify(state) })
+        .then(() => setSaveStatus("saved"))
+        .catch(() => setSaveStatus("error"));
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [state]);
+
+  const updateState: React.Dispatch<React.SetStateAction<AssessmentState>> = (next) => {
+    setState((current) => stampState(typeof next === "function" ? next(current) : next));
+  };
+
   const saveProgress = async () => {
-    await api("/api/progress", { method: "POST", body: JSON.stringify(state) });
+    const nextState = stampState(state);
+    setState(nextState);
+    window.localStorage.setItem(progressStorageKey, JSON.stringify(nextState));
+    await api("/api/progress", { method: "POST", body: JSON.stringify(nextState) });
+    setSaveStatus("saved");
     setNotice("Progress saved locally.");
+  };
+
+  const reloadProgress = async () => {
+    const saved = normalizeState(await api<AssessmentState | null>("/api/progress"));
+    const local = readLocalProgress();
+    const nextState = isNewer(local, saved) ? local : saved;
+    setState(nextState ?? makeInitialState());
+    setNotice("Progress refreshed.");
   };
 
   return (
@@ -90,7 +149,7 @@ function App() {
         {notice && <div className="mb-4 rounded-2xl border border-moss/20 bg-white/70 px-4 py-3 text-sm text-moss">{notice}</div>}
         {page === "home" && <Home onStart={() => setPage("assessment")} onConfigure={() => setPage("config")} />}
         {page === "config" && <ConfigPage config={config} onSaved={setConfig} />}
-        {page === "assessment" && <AssessmentPage config={config} state={state} setState={setState} onSave={saveProgress} onResults={() => setPage("results")} />}
+        {page === "assessment" && <AssessmentPage config={config} state={state} setState={updateState} saveStatus={saveStatus} onSave={saveProgress} onReload={reloadProgress} onResults={() => setPage("results")} />}
         {page === "results" && <ResultsPage state={state} config={config} />}
       </main>
     </div>
@@ -193,15 +252,21 @@ function AssessmentPage({
   state,
   setState,
   onSave,
+  onReload,
+  saveStatus,
   onResults
 }: {
   config: ModelConfig;
   state: AssessmentState;
   setState: React.Dispatch<React.SetStateAction<AssessmentState>>;
+  saveStatus: "idle" | "dirty" | "saving" | "saved" | "error";
   onSave: () => Promise<void>;
+  onReload: () => Promise<void>;
   onResults: () => void;
 }) {
   const { completion, unweighted } = calculateScores(state);
+  const answeredQuestions = areas.reduce((sum, area) => sum + (state.responses[area.id]?.answers ?? []).filter((answer) => answer.trim()).length, 0);
+  const totalQuestions = areas.reduce((sum, area) => sum + area.questions.length, 0);
   const updateResponse = (id: string, patch: Partial<AssessmentState["responses"][string]>) => {
     setState((current) => ({ ...current, responses: { ...current.responses, [id]: { ...current.responses[id], ...patch } } }));
   };
@@ -227,12 +292,15 @@ function AssessmentPage({
           <div className="flex flex-wrap gap-3">
             <label className="field min-w-64">
               Role profile
-              <select value={state.role} onChange={(event) => setState({ ...state, role: event.target.value as RoleProfile })}>
+              <select value={state.role} onChange={(event) => setState((current) => ({ ...current, role: event.target.value as RoleProfile }))}>
                 {roleProfiles.map((role) => (
                   <option key={role}>{role}</option>
                 ))}
               </select>
             </label>
+            <button className="secondary-btn self-end" onClick={onReload}>
+              <RefreshCw size={18} /> Refresh progress
+            </button>
             <button className="secondary-btn self-end" onClick={onSave}>
               <Save size={18} /> Save progress
             </button>
@@ -244,7 +312,9 @@ function AssessmentPage({
         <div className="mt-6 h-3 overflow-hidden rounded-full bg-white">
           <div className="h-full bg-clay transition-all" style={{ width: `${Math.round(completion * 100)}%` }} />
         </div>
-        <p className="mt-2 text-sm text-ink/60">{Math.round(completion * 100)}% complete. Current unweighted average: {unweighted ? unweighted.toFixed(1) : "0.0"}/5.</p>
+        <p className="mt-2 text-sm text-ink/60">
+          {Math.round(completion * 100)}% scored. {answeredQuestions}/{totalQuestions} answers filled. Current unweighted average: {unweighted ? unweighted.toFixed(1) : "0.0"}/5. {saveStatus === "saving" ? "Saving..." : saveStatus === "saved" ? "Saved." : saveStatus === "error" ? "Save failed." : saveStatus === "dirty" ? "Unsaved changes..." : ""}
+        </p>
       </div>
 
       {state.role === "Custom" && <CustomWeights state={state} setState={setState} />}
@@ -266,7 +336,7 @@ function AssessmentPage({
                         <label key={question} className="block rounded-2xl bg-white/65 p-3">
                           <span className="text-sm font-semibold text-ink/80">{question}</span>
                           <textarea
-                            className="mt-3 min-h-20 w-full rounded-2xl border border-ink/10 bg-white/90 p-3 text-sm outline-none ring-clay/40 focus:ring-4"
+                            className="mt-3 min-h-32 w-full rounded-2xl border border-ink/10 bg-white/90 p-3 text-sm outline-none ring-clay/40 focus:ring-4"
                             maxLength={limits.questionAnswer}
                             value={value}
                             onChange={(event) => {
@@ -324,7 +394,7 @@ function CustomWeights({ state, setState }: { state: AssessmentState; setState: 
         {areas.map((area) => (
           <label key={area.id} className="field">
             {area.name}
-            <select value={state.customWeights[area.id] ?? 2} onChange={(event) => setState({ ...state, customWeights: { ...state.customWeights, [area.id]: Number(event.target.value) } })}>
+            <select value={state.customWeights[area.id] ?? 2} onChange={(event) => setState((current) => ({ ...current, customWeights: { ...current.customWeights, [area.id]: Number(event.target.value) } }))}>
               <option value={1}>Low</option>
               <option value={2}>Medium</option>
               <option value={3}>High</option>

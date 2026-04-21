@@ -23,6 +23,7 @@ export interface AssessmentState {
   role: RoleProfile;
   customWeights: Record<string, number>;
   responses: Record<string, AreaResponse>;
+  updatedAt?: string;
 }
 
 export interface ModelConfig {

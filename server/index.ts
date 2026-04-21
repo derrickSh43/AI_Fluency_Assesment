@@ -22,8 +22,8 @@ const configSchema = z.object({
 });
 
 type StoredConfig = z.infer<typeof configSchema> & { savedAt?: string };
-const questionAnswerLimit = 420;
-const summaryPayloadLimit = 32000;
+const questionAnswerLimit = 1000;
+const summaryPayloadLimit = 64000;
 
 const answerSchema = z.string().max(questionAnswerLimit);
 const scoreRequestSchema = z.object({
