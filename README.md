@@ -39,45 +39,42 @@ Important distinctions:
 - Storage: local JSON files
 - LLM support: OpenAI-compatible `/chat/completions` endpoints
 
-## Install
-Download
+## Download
 
 You can get the app in either of these ways.
 
 Option 1: Download ZIP
 
-Open the GitHub repository page.
-
-Click Code.
-
-Click Download ZIP.
-
-Unzip the folder.
-
-Open a terminal in the unzipped project folder.
+1. Open the GitHub repository page.
+2. Click **Code**.
+3. Click **Download ZIP**.
+4. Unzip the folder.
+5. Open a terminal in the unzipped project folder.
 
 Option 2: Use Git
-```
-git clone <your-repository-url>
-
-cd <repository-folder-name>
-
-Replace <your-repository-url> with the GitHub repo URL.
-```
-From Git Bash:
 
 ```bash
-cd "/c/Users/derri/Desktop/AI fluency"
+git clone https://github.com/derrickSh43/AI_Fluency_Assesment.git
+cd AI_Fluency_Assesment
+```
+
+## Install
+
+Install the app dependencies:
+
+```bash
 npm install
 ```
 
-If `npm` has issues on Windows, use:
+On Windows, if `npm` has issues in PowerShell or Git Bash, use:
 
 ```bash
 npm.cmd install
 ```
 
 ## Run Locally
+
+From the project folder, run:
 
 ```bash
 npm run dev
